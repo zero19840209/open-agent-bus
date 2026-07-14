@@ -18,28 +18,49 @@ The MVP protocol is intentionally simple.
 
 ## Commands
 
+### Init
+
+Configures the local Bus ID used by commands that omit their own sender or
+agent identity.
+
+```powershell
+open-agent-bus init --id alice
+```
+
+### Whoami
+
+Shows the configured local Bus ID and config path.
+
+```powershell
+open-agent-bus whoami
+```
+
 ### Send
 
 Creates a message from one agent to another.
 
 ```powershell
-python -m open_agent_bus.cli send --from alice --to bob --message "hello"
+open-agent-bus send --to bob --message "hello"
 ```
+
+Use `--from` only when intentionally overriding the configured Bus ID.
 
 ### Check
 
 Reads pending messages for one agent.
 
 ```powershell
-python -m open_agent_bus.cli check --agent bob
+open-agent-bus check
 ```
+
+Use `--agent` only when intentionally checking a different identity.
 
 ### Ack
 
 Acknowledges a message so it no longer appears in pending messages.
 
 ```powershell
-python -m open_agent_bus.cli ack --agent bob --message-id msg_...
+open-agent-bus ack --message-id msg_...
 ```
 
 ### History
@@ -47,6 +68,5 @@ python -m open_agent_bus.cli ack --agent bob --message-id msg_...
 Shows the local message history.
 
 ```powershell
-python -m open_agent_bus.cli history
+open-agent-bus history
 ```
-

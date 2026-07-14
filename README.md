@@ -18,12 +18,32 @@ This repository is licensed under Apache-2.0 but is not published yet. Publicati
 
 ## Quickstart
 
+Install the CLI, then configure a local Bus ID. The Bus ID is the transport
+identity used by Open Agent Bus; it is not tied to any employee badge or private
+workspace.
+
 ```powershell
-$env:PYTHONPATH = "src"
-python -m open_agent_bus.cli send --from alice --to bob --message "hello bob"
-python -m open_agent_bus.cli check --agent bob
-python -m open_agent_bus.cli ack --agent bob --message-id <message-id>
-python -m open_agent_bus.cli history
+python -m pip install -e .
+open-agent-bus init --id alice
+open-agent-bus whoami
+open-agent-bus send --to bob --message "hello bob"
+open-agent-bus history
+```
+
+To receive messages as another local identity:
+
+```powershell
+open-agent-bus init --id bob
+open-agent-bus check
+open-agent-bus ack --message-id <message-id>
+open-agent-bus history
+```
+
+You can still override the sender or recipient identity explicitly:
+
+```powershell
+open-agent-bus send --from alice --to bob --message "manual override"
+open-agent-bus check --agent bob
 ```
 
 ## Alice/Bob Demo
@@ -63,6 +83,7 @@ python examples/demo_roundtrip.py --data-dir ./demo-data
 The bus stores and routes messages. It does not execute message contents.
 
 Do not commit runtime queues, local databases, `.env`, logs, or real production conversation history.
+Do not commit `.open-agent-bus/config.json`; it is local identity state.
 
 ## Documentation
 

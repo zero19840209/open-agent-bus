@@ -39,7 +39,27 @@ transport layer over the same message semantics.
 
 ## Identity Model
 
-The MVP uses simple agent ids such as `alice` and `bob`.
+The MVP has an independent Bus identity layer. A Bus ID is the transport
+identity used for routing messages. It is not an employee badge, user account,
+or project membership record.
+
+Local CLI mode stores the configured Bus ID in:
+
+```text
+.open-agent-bus/config.json
+```
+
+Example:
+
+```powershell
+open-agent-bus init --id alice
+open-agent-bus whoami
+open-agent-bus send --to bob --message "hello"
+```
+
+Commands still accept explicit overrides such as `--from alice` or
+`--agent bob`, but normal CLI usage should not require repeating your own Bus ID
+on every command.
 
 Future server mode should separate:
 
