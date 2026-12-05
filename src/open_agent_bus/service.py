@@ -130,17 +130,19 @@ class BusRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/messages/pending":
+            # GET is intentionally side-effect free. Marking messages as
+            # delivered is POST /messages/pending, so a cross-site image or
+            # link cannot change state.
             agent = self._one(query, "agent")
             if not agent:
                 raise ApiError(400, "bad_request", "agent is required")
-            peek = self._truthy(self._one(query, "peek"))
-            messages = self.server.store.pending(agent, peek=peek)
+            messages = self.server.store.pending(agent, peek=True)
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "ok": True,
                     "agent": agent,
-                    "peek": peek,
+                    "peek": True,
                     "count": len(messages),
                     "messages": [item.to_dict() for item in messages],
                 },
@@ -190,6 +192,25 @@ class BusRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.CREATED if created else HTTPStatus.OK,
                 {"ok": True, "created": created, "message": item.to_dict()},
+            )
+            return
+
+        if path == "/messages/pending":
+            payload = self._read_json()
+            agent = self._required(payload, "agent")
+            try:
+                messages = self.server.store.pending(agent, peek=False)
+            except ValueError as exc:
+                raise ApiError(400, "bad_request", str(exc)) from exc
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "agent": agent,
+                    "peek": False,
+                    "count": len(messages),
+                    "messages": [item.to_dict() for item in messages],
+                },
             )
             return
 
@@ -268,10 +289,6 @@ class BusRequestHandler(BaseHTTPRequestHandler):
     def _one(query: dict[str, list[str]], key: str) -> str | None:
         values = query.get(key)
         return values[0] if values else None
-
-    @staticmethod
-    def _truthy(value: str | None) -> bool:
-        return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
     def _limit(self, query: dict[str, list[str]]) -> int | None:
         raw = self._one(query, "limit")

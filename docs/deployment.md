@@ -45,7 +45,8 @@ Implemented endpoints:
 ```text
 GET  /status
 POST /messages
-GET  /messages/pending?agent=bob&peek=1
+GET  /messages/pending?agent=bob
+POST /messages/pending
 POST /messages/{message_id}/ack
 GET  /messages/history
 ```

@@ -80,6 +80,16 @@ def test_status_and_send_pending_ack_history(service):
 
     status, payload = call(base_url, "GET", "/messages/pending?agent=bob")
     assert status == 200
+    assert payload["peek"] is True
+    assert payload["messages"][0]["delivered"] is False
+
+    status, payload = call(
+        base_url,
+        "POST",
+        "/messages/pending",
+        payload={"agent": "bob"},
+    )
+    assert status == 200
     assert payload["peek"] is False
     assert payload["messages"][0]["delivered"] is True
 

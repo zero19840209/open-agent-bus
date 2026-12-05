@@ -110,20 +110,43 @@ Send one message.
 
 Status: `201` when created, `200` when the same id was already present.
 
-### `GET /messages/pending?agent=bob&peek=1`
+### `GET /messages/pending?agent=bob`
 
-Return unacknowledged messages for one recipient, oldest first.
+Return unacknowledged messages for one recipient, oldest first, without changing
+any state. This is the peek operation. The `peek` query parameter is accepted for
+compatibility, but GET never mutates state.
 
 - `agent` is required.
-- `peek=1` (or `peek=true`) reads without changing any state.
-- Without `peek`, the read clears the **unread** marker:`delivered` is set to
-  `true`. The message stays in the pending queue until it is acknowledged.
-- "Read-and-clear" in this protocol means **clearing the unacknowledged/unread
-  delivery flag, not deleting the message**. Acknowledging is the only way a
-  message leaves the pending queue. This keeps local mode crash-safe and avoids
-  losing a message between reading and acknowledging it.
-- Repeating a non-peek read returns the same messages (at-least-once); consumers
+- A cross-site image, link, or navigation can only hit this read-only endpoint.
+
+```json
+{
+  "ok": true,
+  "agent": "bob",
+  "peek": true,
+  "count": 1,
+  "messages": [...]
+}
+```
+
+### `POST /messages/pending`
+
+Read pending messages and clear their **unread** marker.
+
+```json
+{"agent": "bob"}
+```
+
+- `delivered` is set to `true` for the returned messages.
+- The message stays in the pending queue until it is acknowledged.
+- "Read-and-clear" means **clearing the unread delivery flag, not deleting the
+  message**. Acknowledging is the only way a message leaves the pending queue.
+  This keeps local mode crash-safe and avoids losing a message between reading
+  and acknowledging it.
+- Repeating this call returns the same messages (at-least-once); consumers
   deduplicate by `message_id`.
+- Using POST for the state change means a browser cannot trigger it with an
+  image or form without a CORS preflight, which this service rejects.
 
 ```json
 {
@@ -184,6 +207,8 @@ The service is designed for command-line clients on the same machine.
 - Any request carrying an `Origin` header is rejected with `403`. The service
   serves no HTML and has no legitimate browser origin, so rejecting every
   origin is the simplest safe rule.
+- State changes use POST with a JSON body. GET endpoints are read-only, so a
+  cross-site image or navigation cannot mutate messages.
 - No CORS headers are ever sent, including no `Access-Control-Allow-Origin`.
 - `OPTIONS` is rejected with `405`, so browser preflights do not succeed.
 - `POST` requires `Content-Type: application/json`, which forces a CORS
@@ -217,8 +242,8 @@ Rules:
     printed by the failed attempt; rerunning with a new id is a new message;
   - `ack` is idempotent;
   - reads never remove messages.
-- `check` without `--peek` marks messages as delivered; `check --peek` does not
-  change state.
+- `check` without `--peek` uses `POST /messages/pending` and marks messages as
+  delivered; `check --peek` uses the read-only GET and does not change state.
 - If the service is running with a different data directory than the CLI, the
   two processes do not share messages. Keep `--data-dir` identical.
 

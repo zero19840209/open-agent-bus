@@ -123,10 +123,19 @@ def send_message(
 
 
 def pending_messages(base_url: str, *, agent: str, peek: bool) -> dict[str, Any]:
-    query = {"agent": agent}
     if peek:
-        query["peek"] = "1"
-    return request_json(base_url, "GET", "/messages/pending", query=query)
+        return request_json(
+            base_url,
+            "GET",
+            "/messages/pending",
+            query={"agent": agent},
+        )
+    return request_json(
+        base_url,
+        "POST",
+        "/messages/pending",
+        payload={"agent": agent},
+    )
 
 
 def acknowledge(base_url: str, *, agent: str, message_id: str) -> dict[str, Any]:
