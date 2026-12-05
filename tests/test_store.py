@@ -34,3 +34,37 @@ def test_history_keeps_acknowledged_messages(tmp_path):
     assert len(history) == 1
     assert history[0].acknowledged is True
 
+
+
+def test_send_is_idempotent_by_message_id(tmp_path):
+    store = JsonlBusStore(tmp_path)
+
+    first, created = store.send_message(
+        sender="alice",
+        recipient="bob",
+        message="retry me",
+        message_id="msg_retry",
+    )
+    second, created_again = store.send_message(
+        sender="alice",
+        recipient="bob",
+        message="retry me",
+        message_id="msg_retry",
+    )
+
+    assert created is True
+    assert created_again is False
+    assert first.message_id == second.message_id
+    assert len(store.history()) == 1
+
+
+def test_pending_peek_does_not_clear_unread(tmp_path):
+    store = JsonlBusStore(tmp_path)
+    store.send(sender="alice", recipient="bob", message="hello")
+
+    peeked = store.pending("bob", peek=True)
+    assert peeked[0].delivered is False
+
+    read = store.pending("bob")
+    assert read[0].delivered is True
+    assert len(store.pending("bob", peek=True)) == 1

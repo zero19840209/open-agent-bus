@@ -18,6 +18,7 @@ demo-data/
 logs/
 runtime/
 history.jsonl
+history.jsonl.lock
 pending.json
 agents.json
 presence_audit.jsonl
