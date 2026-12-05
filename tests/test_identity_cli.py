@@ -9,6 +9,10 @@ def run_cli(data_dir, config_path, *args):
         "-m",
         "open_agent_bus.cli",
         *args,
+    ]
+    if args and args[0] not in {"init", "whoami"}:
+        command.append("--offline")
+    command += [
         "--data-dir",
         str(data_dir),
         "--config",

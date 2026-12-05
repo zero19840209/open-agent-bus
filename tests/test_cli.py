@@ -9,6 +9,7 @@ def run_cli(tmp_path, *args):
         "-m",
         "open_agent_bus.cli",
         *args,
+        "--offline",
         "--data-dir",
         str(tmp_path),
     ]

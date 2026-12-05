@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+import errno
+import json
+import os
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
+SERVICE_URL_ENV = "OPEN_AGENT_BUS_SERVICE_URL"
+DEFAULT_TIMEOUT = 3.0
+
+
+class ServiceError(RuntimeError):
+    def __init__(self, message: str, *, status: int | None = None, code: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+class ServiceUnavailable(ServiceError):
+    """The service is not listening; callers may fall back to the local store."""
+
+
+def resolve_service_url(explicit: str | None = None) -> str:
+    value = (explicit or os.environ.get(SERVICE_URL_ENV) or DEFAULT_SERVICE_URL).strip()
+    if not value:
+        raise ValueError("service URL is empty")
+    if not value.startswith(("http://", "https://")):
+        raise ValueError("service URL must start with http:// or https://")
+    return value.rstrip("/")
+
+
+def _connection_refused(reason: BaseException | None) -> bool:
+    if isinstance(reason, ConnectionRefusedError):
+        return True
+    if isinstance(reason, OSError) and reason.errno == errno.ECONNREFUSED:
+        return True
+    if isinstance(reason, OSError) and getattr(reason, "winerror", None) == 10061:
+        return True
+    return False
+
+
+def request_json(
+    base_url: str,
+    method: str,
+    path: str,
+    *,
+    payload: dict[str, Any] | None = None,
+    query: dict[str, str] | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    url = base_url.rstrip("/") + path
+    if query:
+        url = f"{url}?{urlencode(query)}"
+
+    body = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+
+    request = Request(url, data=body, headers=headers, method=method)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except HTTPError as exc:
+        raw = exc.read()
+        code = None
+        message = f"service returned HTTP {exc.code}"
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            error = data.get("error")
+            if isinstance(error, dict):
+                code = str(error.get("code") or "") or None
+                message = str(error.get("message") or message)
+        raise ServiceError(message, status=exc.code, code=code) from exc
+    except URLError as exc:
+        if _connection_refused(exc.reason):
+            raise ServiceUnavailable(f"service is not running at {base_url}") from exc
+        raise ServiceError(f"service request failed: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise ServiceError("service request timed out") from exc
+    except OSError as exc:
+        if _connection_refused(exc):
+            raise ServiceUnavailable(f"service is not running at {base_url}") from exc
+        raise ServiceError(f"service request failed: {exc}") from exc
+
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ServiceError("service returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise ServiceError("service returned an unexpected JSON value")
+    return data
+
+
+def send_message(
+    base_url: str,
+    *,
+    sender: str,
+    recipient: str,
+    message: str,
+    message_id: str,
+) -> dict[str, Any]:
+    return request_json(
+        base_url,
+        "POST",
+        "/messages",
+        payload={
+            "sender": sender,
+            "recipient": recipient,
+            "message": message,
+            "message_id": message_id,
+        },
+    )
+
+
+def pending_messages(base_url: str, *, agent: str, peek: bool) -> dict[str, Any]:
+    query = {"agent": agent}
+    if peek:
+        query["peek"] = "1"
+    return request_json(base_url, "GET", "/messages/pending", query=query)
+
+
+def acknowledge(base_url: str, *, agent: str, message_id: str) -> dict[str, Any]:
+    return request_json(
+        base_url,
+        "POST",
+        f"/messages/{message_id}/ack",
+        payload={"agent": agent},
+    )
+
+
+def history(base_url: str, *, limit: int | None = None) -> dict[str, Any]:
+    query = {"limit": str(limit)} if limit is not None else None
+    return request_json(base_url, "GET", "/messages/history", query=query)

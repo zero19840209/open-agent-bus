@@ -24,29 +24,28 @@ Recommended defaults:
 - use one explicit `--data-dir` per demo or test run
 - delete demo runtime data before publishing examples
 
-## Future HTTP Server Mode
+## Local HTTP Service Mode
 
-Status: planned, not part of the MVP.
+Status: supported for loopback use in v1.1.
 
-A later version may run one server process and expose HTTP endpoints for
-multiple agents on the same machine, LAN, or private network.
+One server process can expose HTTP endpoints to multiple local agents on the
+same machine. The v1.1 service binds `127.0.0.1` only and rejects non-loopback
+hosts; LAN and private-network exposure remain future work.
 
-Planned requirements:
+Supported local requirements:
 
-- token authentication
-- device identity
-- agent identity
-- channel or recipient permission checks
-- explicit data directory
-- clear bind address
-- safe defaults for local-only use
+- explicit data directory shared with the CLI
+- loopback bind address
+- browser-origin rejection and no CORS
+- JSON content type for writes
 - no remote command execution
 
-Suggested first endpoints:
+Implemented endpoints:
 
 ```text
+GET  /status
 POST /messages
-GET  /messages/pending?agent=bob
+GET  /messages/pending?agent=bob&peek=1
 POST /messages/{message_id}/ack
 GET  /messages/history
 ```
@@ -55,8 +54,10 @@ Safe default:
 
 ```text
 bind = 127.0.0.1
-auth = required before non-localhost bind
+auth = not included in v1; do not expose the port through a proxy or tunnel
 ```
+
+See [Local HTTP Service](http-service.md) for the full contract.
 
 ## Tailscale Mode
 
