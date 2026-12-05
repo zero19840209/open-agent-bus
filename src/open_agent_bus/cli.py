@@ -187,12 +187,15 @@ def main(argv: list[str] | None = None) -> int:
             except client.ServiceError as exc:
                 _print_error(exc)
                 return 1
-        item = store.send(
-            sender=sender,
-            recipient=args.recipient,
-            message=args.message,
-            message_id=message_id,
-        )
+        try:
+            item = store.send(
+                sender=sender,
+                recipient=args.recipient,
+                message=args.message,
+                message_id=message_id,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
         _print_json(item.to_dict())
         return 0
 
@@ -212,7 +215,11 @@ def main(argv: list[str] | None = None) -> int:
             except client.ServiceError as exc:
                 _print_error(exc)
                 return 1
-        _print_json([item.to_dict() for item in store.pending(agent, peek=args.peek)])
+        try:
+            items = store.pending(agent, peek=args.peek)
+        except ValueError as exc:
+            parser.error(str(exc))
+        _print_json([item.to_dict() for item in items])
         return 0
 
     if args.command == "ack":
@@ -238,7 +245,10 @@ def main(argv: list[str] | None = None) -> int:
             except client.ServiceError as exc:
                 _print_error(exc)
                 return 1
-        acknowledged = store.ack(agent, args.message_id)
+        try:
+            acknowledged = store.ack(agent, args.message_id)
+        except ValueError as exc:
+            parser.error(str(exc))
         _print_json({"message_id": args.message_id, "acknowledged": acknowledged})
         return 0
 
