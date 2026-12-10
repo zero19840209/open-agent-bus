@@ -12,7 +12,8 @@ It provides a small communication layer for agent teams:
 
 ## Status
 
-Early extraction MVP. The first release focuses on local CLI mode.
+Early extraction MVP. Local CLI mode works on its own, and an optional
+loopback HTTP service is available for tools that want one shared bus process.
 
 This repository is licensed under Apache-2.0 but is not published yet. Publication is gated on the maintainer's explicit approval.
 
@@ -45,6 +46,21 @@ You can still override the sender or recipient identity explicitly:
 open-agent-bus send --from alice --to bob --message "manual override"
 open-agent-bus check --agent bob
 ```
+
+## Local HTTP Service (optional)
+
+Run one local service and point CLI commands at it. The service listens on
+`127.0.0.1` only and stores messages in the same JSONL data directory.
+
+```powershell
+open-agent-bus serve --data-dir ./data --port 8765
+open-agent-bus send --to bob --message "hello" --service-url http://127.0.0.1:8765
+open-agent-bus check --agent bob --service-url http://127.0.0.1:8765
+```
+
+If the service is not running, the CLI falls back to the local store in the
+same `--data-dir`. See [Local HTTP Service](docs/http-service.md) for endpoints,
+response shapes, read/peek semantics, and the browser-origin boundary.
 
 ## Alice/Bob Demo
 
@@ -91,6 +107,7 @@ Do not commit `.open-agent-bus/config.json`; it is local identity state.
 - [Protocol](docs/protocol.md)
 - [Security Boundary](docs/security-boundary.md)
 - [Deployment](docs/deployment.md)
+- [Local HTTP Service](docs/http-service.md)
 
 ## License
 

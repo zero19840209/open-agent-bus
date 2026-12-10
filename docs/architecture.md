@@ -30,7 +30,7 @@ agent alice
 | Layer | Status | Purpose |
 |---|---|---|
 | v1 local CLI | MVP | Single-machine message lifecycle for demos and tests. |
-| v1.1 local HTTP server | Planned | Multiple local tools or agents share one bus process. |
+| v1.1 local HTTP server | MVP | Multiple local tools or agents share one bus process. |
 | v1.2 private network server | Planned | Agents on trusted machines communicate over LAN or Tailscale. |
 | v2 remote worker bridge | Future | Remote workers communicate through messages without command execution. |
 
@@ -60,6 +60,10 @@ open-agent-bus send --to bob --message "hello"
 Commands still accept explicit overrides such as `--from alice` or
 `--agent bob`, but normal CLI usage should not require repeating your own Bus ID
 on every command.
+
+The v1.1 local HTTP service is a loopback-only transport over the same JSONL
+store. It has no browser UI and rejects browser origins; see
+[Local HTTP Service](http-service.md).
 
 Future server mode should separate:
 

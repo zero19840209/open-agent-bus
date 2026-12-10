@@ -1,6 +1,8 @@
 # Protocol
 
-The MVP protocol is intentionally simple.
+The message protocol is intentionally simple. The same semantics are exposed by
+the local CLI and by the loopback HTTP service; see
+[Local HTTP Service](http-service.md) for HTTP paths and response shapes.
 
 ## Message
 
@@ -70,3 +72,15 @@ Shows the local message history.
 ```powershell
 open-agent-bus history
 ```
+
+### Service
+
+Runs the loopback HTTP transport over the same data directory.
+
+```powershell
+open-agent-bus serve --data-dir ./data --port 8765
+```
+
+Commands accept `--service-url` and fall back to the local store only when the
+service is not listening. `check --peek` reads without marking messages as
+delivered. See the HTTP service document for the read/peek contract.

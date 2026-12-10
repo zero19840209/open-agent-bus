@@ -17,9 +17,16 @@ class Message:
     acknowledged: bool = False
 
     @classmethod
-    def create(cls, *, sender: str, recipient: str, message: str) -> "Message":
+    def create(
+        cls,
+        *,
+        sender: str,
+        recipient: str,
+        message: str,
+        message_id: str | None = None,
+    ) -> "Message":
         return cls(
-            message_id=f"msg_{uuid4().hex[:16]}",
+            message_id=message_id or f"msg_{uuid4().hex[:16]}",
             sender=sender,
             recipient=recipient,
             message=message,

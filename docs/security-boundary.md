@@ -10,7 +10,9 @@ It does not execute message contents.
 - pending queues
 - acknowledgements
 - local history
-- future authenticated HTTP transport
+- loopback-only HTTP transport
+- browser-origin rejection: any `Origin` header is refused, no CORS headers are
+  sent, and `OPTIONS` is not allowed
 
 ## Out Of Scope
 
@@ -33,5 +35,8 @@ It does not execute message contents.
 
 ## First Release Rule
 
-The first release should be local-first and message-only. Remote transport can be added later with explicit authentication and deployment documentation.
+The first release is local-first and message-only. Remote transport can be added
+later with explicit authentication and deployment documentation. The v1.1 HTTP
+service has no authentication and must stay bound to `127.0.0.1`; do not expose
+it through a proxy, tunnel, or firewall rule.
 
