@@ -6,12 +6,16 @@ import os
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
 SERVICE_URL_ENV = "OPEN_AGENT_BUS_SERVICE_URL"
 DEFAULT_TIMEOUT = 3.0
+
+# The service is loopback-only, so never let http_proxy/https_proxy route it.
+# An environment proxy would otherwise receive the message payload.
+_OPENER = build_opener(ProxyHandler({}))
 
 
 class ServiceError(RuntimeError):
@@ -65,7 +69,7 @@ def request_json(
 
     request = Request(url, data=body, headers=headers, method=method)
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read()
     except HTTPError as exc:
         raw = exc.read()

@@ -18,15 +18,25 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
-def _print_error(exc: client.ServiceError) -> None:
-    payload = {
+def _print_error(exc: client.ServiceError, *, message_id: str | None = None) -> None:
+    payload: dict[str, Any] = {
         "ok": False,
         "error": {
             "code": exc.code or "service_error",
             "message": str(exc),
         },
     }
+    if message_id is not None:
+        # The send may have reached the store; retry with this id so the
+        # store's idempotency check prevents a duplicate.
+        payload["message_id"] = message_id
     print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _response_field(result: dict[str, Any], key: str) -> Any:
+    if key not in result:
+        raise client.ServiceError(f"service response is missing '{key}'")
+    return result[key]
 
 
 def _new_message_id() -> str:
@@ -180,12 +190,12 @@ def main(argv: list[str] | None = None) -> int:
                     message=args.message,
                     message_id=message_id,
                 )
-                _print_json(result["message"])
+                _print_json(_response_field(result, "message"))
                 return 0
             except client.ServiceUnavailable:
                 pass
             except client.ServiceError as exc:
-                _print_error(exc)
+                _print_error(exc, message_id=message_id)
                 return 1
         try:
             item = store.send(
@@ -208,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         if service_url:
             try:
                 result = client.pending_messages(service_url, agent=agent, peek=args.peek)
-                _print_json(result["messages"])
+                _print_json(_response_field(result, "messages"))
                 return 0
             except client.ServiceUnavailable:
                 pass
@@ -236,8 +246,8 @@ def main(argv: list[str] | None = None) -> int:
                     message_id=args.message_id,
                 )
                 _print_json({
-                    "message_id": result["message_id"],
-                    "acknowledged": result["acknowledged"],
+                    "message_id": _response_field(result, "message_id"),
+                    "acknowledged": _response_field(result, "acknowledged"),
                 })
                 return 0
             except client.ServiceUnavailable:
@@ -259,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         if service_url:
             try:
                 result = client.history(service_url, limit=args.limit)
-                _print_json(result["messages"])
+                _print_json(_response_field(result, "messages"))
                 return 0
             except client.ServiceUnavailable:
                 pass

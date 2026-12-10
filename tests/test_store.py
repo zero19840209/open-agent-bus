@@ -68,3 +68,25 @@ def test_pending_peek_does_not_clear_unread(tmp_path):
     read = store.pending("bob")
     assert read[0].delivered is True
     assert len(store.pending("bob", peek=True)) == 1
+
+
+def test_torn_final_line_does_not_break_reads(tmp_path):
+    store = JsonlBusStore(tmp_path)
+    store.send(sender="alice", recipient="bob", message="complete")
+    with store.history_path.open("a", encoding="utf-8") as fh:
+        fh.write('{"message_id": "msg_torn", "sender": "al')
+
+    assert [item.message for item in store.history()] == ["complete"]
+
+    store.send(sender="alice", recipient="bob", message="after")
+    assert [item.message for item in store.history()] == ["complete", "after"]
+
+
+def test_unicode_line_separators_do_not_split_records(tmp_path):
+    store = JsonlBusStore(tmp_path)
+    text = "one\u2028two\u2029three\u0085four"
+    store.send(sender="alice", recipient="bob", message=text)
+
+    history = store.history()
+    assert len(history) == 1
+    assert history[0].message == text

@@ -42,6 +42,10 @@ Errors use one shape:
 {"ok": false, "error": {"code": "bad_request", "message": "agent is required"}}
 ```
 
+Error responses always carry `Connection: close` and close the TCP connection.
+This prevents an unread request body from being parsed as a second request on a
+keep-alive connection.
+
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_request` | Missing or invalid parameter |
@@ -252,8 +256,10 @@ Rules:
 The service and CLI fallback may write to the same data directory at the same
 time; for example, an agent runs a CLI command while the service is starting.
 
-- Every read-modify-write operation takes an exclusive lock file,
-  `history.jsonl.lock`, in the data directory.
+- Every read-modify-write operation takes an exclusive OS-level lock on
+  `history.jsonl.lock` in the data directory (`fcntl.flock` on POSIX,
+  `msvcrt.locking` on Windows). The OS releases the lock when the holder exits
+  or is killed, so a crashed writer cannot leave a stale lock behind.
 - Appends are single-line writes while holding the lock.
 - Rewrites (acknowledgement state) go to a temp file and are atomically replaced
   with `os.replace`.

@@ -282,3 +282,141 @@ def test_concurrent_sends_are_not_lost(service):
     _status, history = call(base_url, "GET", "/messages/history")
     assert history["count"] == 10
     assert (data_dir / "history.jsonl").exists()
+
+
+def test_error_response_closes_connection_and_discards_body(service):
+    base_url, _data_dir = service
+    port = int(base_url.rsplit(":", 1)[1])
+
+    inner_body = json.dumps(
+        {"sender": "mallory", "recipient": "bob", "message": "smuggled"}
+    ).encode("utf-8")
+    smuggled = (
+        f"POST /messages HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: {len(inner_body)}\r\n"
+        f"\r\n"
+    ).encode("ascii") + inner_body
+
+    import socket
+
+    connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+    try:
+        connection.sendall(
+            (
+                f"POST /messages HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                f"Origin: https://evil.example\r\n"
+                f"Content-Type: text/plain\r\n"
+                f"Content-Length: {len(smuggled)}\r\n"
+                f"\r\n"
+            ).encode("ascii") + smuggled
+        )
+        raw = b""
+        while True:
+            chunk = connection.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        connection.close()
+
+    assert raw.startswith(b"HTTP/1.1 403")
+    assert b"Connection: close" in raw
+    assert b"forbidden" in raw
+
+    _status, history = call(base_url, "GET", "/messages/history")
+    assert history["count"] == 0
+
+
+def test_unsupported_media_type_closes_connection_and_discards_body(service):
+    base_url, _data_dir = service
+    port = int(base_url.rsplit(":", 1)[1])
+
+    inner_body = json.dumps(
+        {"sender": "mallory", "recipient": "bob", "message": "smuggled"}
+    ).encode("utf-8")
+    smuggled = (
+        f"POST /messages HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: {len(inner_body)}\r\n"
+        f"\r\n"
+    ).encode("ascii") + inner_body
+
+    import socket
+
+    connection = socket.create_connection(("127.0.0.1", port), timeout=5)
+    try:
+        connection.sendall(
+            (
+                f"POST /messages HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                f"Content-Type: text/plain\r\n"
+                f"Content-Length: {len(smuggled)}\r\n"
+                f"\r\n"
+            ).encode("ascii") + smuggled
+        )
+        raw = b""
+        while True:
+            chunk = connection.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        connection.close()
+
+    assert raw.startswith(b"HTTP/1.1 415")
+    assert b"Connection: close" in raw
+
+    _status, history = call(base_url, "GET", "/messages/history")
+    assert history["count"] == 0
+
+
+def test_message_with_unicode_line_separators_stays_readable(service):
+    base_url, _data_dir = service
+    text = "one\u2028two\u2029three\u0085four"
+
+    status, payload = call(
+        base_url,
+        "POST",
+        "/messages",
+        payload={"sender": "alice", "recipient": "bob", "message": text},
+    )
+    assert status == 201
+
+    status, status_payload = call(base_url, "GET", "/status")
+    assert status == 200
+    assert status_payload["counts"] == {"messages": 1, "pending": 1}
+
+    status, payload = call(base_url, "GET", "/messages/history")
+    assert status == 200
+    assert payload["messages"][0]["message"] == text
+
+
+def test_second_service_cannot_bind_the_same_port(tmp_path):
+    first = create_server(tmp_path / "a", port=0)
+    port = first.server_address[1]
+    try:
+        with pytest.raises(OSError):
+            duplicate = create_server(tmp_path / "b", port=port)
+            duplicate.server_close()
+    finally:
+        first.server_close()
+
+
+def test_head_returns_json_method_not_allowed(service):
+    base_url, _data_dir = service
+    port = int(base_url.rsplit(":", 1)[1])
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("HEAD", "/status")
+        response = connection.getresponse()
+        body = response.read()
+        content_type = response.getheader("Content-Type")
+    finally:
+        connection.close()
+    assert response.status == 405
+    assert content_type and content_type.startswith("application/json")
+    assert body == b""

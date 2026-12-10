@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
+import time
+import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -38,7 +41,11 @@ def normalize_bind_host(host: str) -> str:
 
 class BusHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second process bind an address that is
+    # already listening, so two services can share a port while writing to
+    # different data directories. Keep the option off there; POSIX needs it to
+    # rebind a port whose connections are still in TIME_WAIT.
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, server_address: tuple[str, int], store: JsonlBusStore):
         self.store = store
@@ -58,29 +65,35 @@ class BusRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_OPTIONS(self) -> None:
-        self._send_json(
-            HTTPStatus.METHOD_NOT_ALLOWED,
-            {"ok": False, "error": {"code": "method_not_allowed", "message": "OPTIONS is not allowed"}},
+        self._send_error(
+            ApiError(405, "method_not_allowed", "OPTIONS is not allowed"),
             extra_headers={"Allow": "GET, POST"},
         )
 
+    def do_HEAD(self) -> None:
+        self._send_error(ApiError(405, "method_not_allowed", "method not allowed"))
+
     def do_GET(self) -> None:
+        self._body_consumed = False
         try:
             self._guard_request()
             self._route_get()
         except ApiError as exc:
             self._send_error(exc)
-        except Exception as exc:  # pragma: no cover - defensive
-            self._send_error(ApiError(500, "internal_error", str(exc)))
+        except Exception:  # pragma: no cover - defensive
+            self._log_internal_error()
+            self._send_error(ApiError(500, "internal_error", "internal server error"))
 
     def do_POST(self) -> None:
+        self._body_consumed = False
         try:
             self._guard_request()
             self._route_post()
         except ApiError as exc:
             self._send_error(exc)
-        except Exception as exc:  # pragma: no cover - defensive
-            self._send_error(ApiError(500, "internal_error", str(exc)))
+        except Exception:  # pragma: no cover - defensive
+            self._log_internal_error()
+            self._send_error(ApiError(500, "internal_error", "internal server error"))
 
     def do_PUT(self) -> None:
         self._send_error(ApiError(405, "method_not_allowed", "method not allowed"))
@@ -271,10 +284,12 @@ class BusRequestHandler(BaseHTTPRequestHandler):
             # Drain a bounded amount before answering so the client receives the
             # 413 instead of a TCP reset while it is still sending.
             self.rfile.read(min(length, MAX_BODY_BYTES + 1))
+            self._body_consumed = True
             self.close_connection = True
             raise ApiError(413, "payload_too_large", "request body exceeds 1 MiB")
 
         raw = self.rfile.read(length)
+        self._body_consumed = True
         if not raw:
             raise ApiError(400, "bad_request", "request body is required")
         try:
@@ -309,11 +324,64 @@ class BusRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "bad_request", f"{key} is required")
         return value
 
-    def _send_error(self, exc: ApiError) -> None:
+    def _send_error(
+        self,
+        exc: ApiError,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        # An unread request body would otherwise be parsed as the next request
+        # on a keep-alive connection (request smuggling). Consume a bounded
+        # amount, then close the connection unconditionally.
+        self._drain_body()
         self._send_json(
             exc.status,
             {"ok": False, "error": {"code": exc.code, "message": exc.message}},
+            extra_headers=extra_headers,
+            close_connection=True,
         )
+
+    def _drain_body(self) -> None:
+        if self.command not in {"POST", "PUT", "PATCH"}:
+            return
+        if getattr(self, "_body_consumed", False):
+            return
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            return
+        try:
+            length = int(raw_length)
+        except ValueError:
+            return
+        remaining = min(length, MAX_BODY_BYTES + 1)
+        if remaining <= 0:
+            return
+        deadline = time.monotonic() + 0.5
+        try:
+            previous_timeout = self.connection.gettimeout()
+        except OSError:
+            previous_timeout = None
+        try:
+            while remaining > 0:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                try:
+                    self.connection.settimeout(timeout)
+                    chunk = self.rfile.read(min(remaining, 65536))
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        finally:
+            try:
+                self.connection.settimeout(previous_timeout)
+            except OSError:
+                pass
+
+    def _log_internal_error(self) -> None:
+        traceback.print_exc(file=sys.stderr)
 
     def _send_json(
         self,
@@ -321,15 +389,20 @@ class BusRequestHandler(BaseHTTPRequestHandler):
         payload: dict[str, Any],
         *,
         extra_headers: dict[str, str] | None = None,
+        close_connection: bool = False,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = dict(extra_headers or {})
+        if close_connection:
+            self.close_connection = True
+            headers["Connection"] = "close"
         try:
             self.send_response(int(status))
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            for key, value in (extra_headers or {}).items():
+            for key, value in headers.items():
                 self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)

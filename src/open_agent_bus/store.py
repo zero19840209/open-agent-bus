@@ -193,10 +193,30 @@ class JsonlBusStore:
         if not self.history_path.exists():
             return []
 
+        # Split on "\n" only: str.splitlines() also breaks on U+2028, U+2029 and
+        # U+0085, which are valid unescaped characters inside a JSON string and
+        # would turn one record into uninspectable fragments.
+        lines = self.history_path.read_text(encoding="utf-8").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+
         messages: list[Message] = []
-        for line in self.history_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
+        dropped_torn_tail = False
+        for index, line in enumerate(lines):
+            if not line.strip():
+                continue
+            try:
                 messages.append(Message.from_dict(json.loads(line)))
+            except (json.JSONDecodeError, KeyError, TypeError):
+                if index == len(lines) - 1:
+                    # A crash mid-append leaves a torn final line. Drop it
+                    # instead of failing every later read, and rewrite the file
+                    # so the next append cannot run into the torn bytes.
+                    dropped_torn_tail = True
+                    continue
+                raise
+        if dropped_torn_tail:
+            self._write_all(messages)
         return messages
 
     def _write_all(self, messages: list[Message]) -> None:

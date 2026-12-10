@@ -259,3 +259,43 @@ def test_timeout_does_not_fall_back_or_duplicate(tmp_path):
     assert result.returncode == 1
     assert "timed out" in result.stdout
     assert JsonlBusStore(data_dir).history() == []
+
+
+def test_failed_send_prints_message_id_for_retry(service, tmp_path):
+    base_url, data_dir = service
+    config_path = tmp_path / "identity.json"
+    run_cli(data_dir, config_path, "init", "--id", "alice")
+
+    run_cli(
+        data_dir,
+        config_path,
+        "send",
+        "--to",
+        "bob",
+        "--message",
+        "first",
+        "--message-id",
+        "msg_fixed",
+        "--service-url",
+        base_url,
+    )
+
+    failed = run_cli(
+        data_dir,
+        config_path,
+        "send",
+        "--to",
+        "bob",
+        "--message",
+        "conflicting",
+        "--message-id",
+        "msg_fixed",
+        "--service-url",
+        base_url,
+        check=False,
+    )
+
+    assert failed.returncode == 1
+    payload = json.loads(failed.stdout)
+    assert payload["message_id"] == "msg_fixed"
+    assert payload["error"]["code"] == "conflict"
