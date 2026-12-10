@@ -31,15 +31,24 @@ class ServiceUnavailable(ServiceError):
     """The service is not listening; callers may fall back to the local store."""
 
 
+def require_loopback_url(url: str) -> None:
+    """Reject any destination that is not the local machine.
+
+    v1 does not talk across machines, so every public client entry point
+    validates this before the opener sees the URL.
+    """
+    host = urlsplit(url).hostname
+    if host is None or host not in LOOPBACK_HOSTS:
+        raise ValueError("service URL must point to loopback (127.0.0.1, localhost, or ::1)")
+
+
 def resolve_service_url(explicit: str | None = None) -> str:
     value = (explicit or os.environ.get(SERVICE_URL_ENV) or DEFAULT_SERVICE_URL).strip()
     if not value:
         raise ValueError("service URL is empty")
     if not value.startswith(("http://", "https://")):
         raise ValueError("service URL must start with http:// or https://")
-    host = urlsplit(value).hostname
-    if host is None or host not in LOOPBACK_HOSTS:
-        raise ValueError("service URL must point to loopback (127.0.0.1, localhost, or ::1)")
+    require_loopback_url(value)
     return value.rstrip("/")
 
 
@@ -63,6 +72,7 @@ def request_json(
     timeout: float = DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     url = base_url.rstrip("/") + path
+    require_loopback_url(url)
     if query:
         url = f"{url}?{urlencode(query)}"
 

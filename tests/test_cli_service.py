@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -24,7 +25,15 @@ def run_cli(data_dir, config_path, *args, check=True):
         "--config",
         str(config_path),
     ]
-    return subprocess.run(command, capture_output=True, text=True, check=check)
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=check,
+        env={**os.environ, "PYTHONUTF8": "1"},
+    )
 
 
 @pytest.fixture()
@@ -314,7 +323,24 @@ def test_truncated_success_response_keeps_message_id_and_does_not_fall_back(tmp_
     def stub() -> None:
         try:
             connection, _address = listener.accept()
-            connection.recv(65536)
+            # Read the whole request before answering, then half-close
+            # cleanly so Windows reports EOF instead of a connection reset.
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            head, _, body = data.partition(b"\r\n\r\n")
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":", 1)[1])
+            while len(body) < length:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                body += chunk
             connection.sendall(
                 b"HTTP/1.1 201 Created\r\n"
                 b"Content-Type: application/json\r\n"
@@ -322,8 +348,11 @@ def test_truncated_success_response_keeps_message_id_and_does_not_fall_back(tmp_
                 b"\r\n"
                 b'{"ok": true, "created": true,'
             )
-            connection.close()
+            connection.shutdown(socket.SHUT_WR)
+            while connection.recv(4096):
+                pass
         finally:
+            connection.close()
             listener.close()
 
     thread = threading.Thread(target=stub, daemon=True)
@@ -349,7 +378,10 @@ def test_truncated_success_response_keeps_message_id_and_does_not_fall_back(tmp_
     assert result.returncode == 1
     payload = json.loads(result.stdout)
     assert payload["message_id"] == "msg_truncated"
-    assert "truncated" in payload["error"]["message"]
+    assert payload["error"]["code"] == "service_error"
+    # Contract: structured failure, original id, no fallback. Depending on how
+    # the OS reports the short body this is either "truncated" or a reset.
+    assert payload["error"]["message"]
     assert "Traceback" not in result.stderr
     assert JsonlBusStore(data_dir).history() == []
 

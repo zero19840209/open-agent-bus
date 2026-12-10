@@ -48,3 +48,29 @@ def test_resolve_service_url_accepts_loopback(url):
 def test_resolve_service_url_rejects_remote(url):
     with pytest.raises(ValueError):
         client.resolve_service_url(url)
+
+
+def test_public_client_api_rejects_remote_url_before_opening(monkeypatch):
+    opened = []
+
+    class RecordingOpener:
+        def open(self, *args, **kwargs):
+            opened.append((args, kwargs))
+            raise AssertionError("opener must not be called for a remote destination")
+
+    monkeypatch.setattr(client, "_OPENER", RecordingOpener())
+
+    with pytest.raises(ValueError):
+        client.send_message(
+            "http://example.com:8765",
+            sender="alice",
+            recipient="bob",
+            message="remote",
+            message_id="msg_remote",
+        )
+    with pytest.raises(ValueError):
+        client.request_json("http://example.com:8765", "GET", "/status")
+    with pytest.raises(ValueError):
+        client.pending_messages("http://192.168.0.10:8765", agent="bob", peek=True)
+
+    assert opened == []
