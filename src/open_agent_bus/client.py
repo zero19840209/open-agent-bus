@@ -3,11 +3,11 @@ from __future__ import annotations
 import errno
 import json
 import os
-from http.client import IncompleteRead
+from http.client import HTTPException, IncompleteRead
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlencode
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
@@ -17,7 +17,14 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 # The service is loopback-only, so never let http_proxy/https_proxy route it.
 # An environment proxy would otherwise receive the message payload.
-_OPENER = build_opener(ProxyHandler({}))
+# Redirects are refused: no v1 endpoint needs one, and following a Location
+# would bypass the loopback check applied to the original request.
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = build_opener(ProxyHandler({}), _NoRedirectHandler())
 
 
 class ServiceError(RuntimeError):
@@ -89,8 +96,13 @@ def request_json(
     except HTTPError as exc:
         try:
             raw = exc.read()
-        except IncompleteRead:
-            raw = b""
+        except (IncompleteRead, OSError, TimeoutError, HTTPException) as read_exc:
+            # The status line is already known and the request may have been
+            # applied, so keep the status and fail without the local fallback.
+            raise ServiceError(
+                f"service returned HTTP {exc.code}; reading the error body failed",
+                status=exc.code,
+            ) from read_exc
         code = None
         message = f"service returned HTTP {exc.code}"
         try:

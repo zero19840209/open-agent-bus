@@ -238,6 +238,8 @@ Rules:
 - The service URL must point to loopback (`127.0.0.1`, `localhost`, or `::1`);
   any other host is rejected before a request is made. v1 does not talk across
   machines.
+- Automatic redirects are refused. No v1 endpoint returns one, and following a
+  `Location` would bypass the loopback rule applied to the original request.
 - `init` and `whoami` are local only. They touch identity config, not messages.
 - Message commands try the service first unless `--offline` is passed.
 - If the service is not listening (`connection refused`), the CLI falls back to

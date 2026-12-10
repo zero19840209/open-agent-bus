@@ -405,3 +405,59 @@ def test_offline_rejects_whitespace_only_message(tmp_path):
 
     assert result.returncode != 0
     assert JsonlBusStore(data_dir).history() == []
+
+
+def test_cli_http_error_body_timeout_prints_status_and_message_id(
+    tmp_path, monkeypatch, capsys
+):
+    from http.client import HTTPMessage
+    from urllib.error import HTTPError
+
+    from open_agent_bus import cli, client
+
+    data_dir = tmp_path / "data"
+    config_path = tmp_path / "identity.json"
+    run_cli(data_dir, config_path, "init", "--id", "alice")
+
+    class FailingReader:
+        def read(self, *args, **kwargs):
+            raise TimeoutError("timed out")
+
+        def close(self) -> None:
+            pass
+
+    class RaisingOpener:
+        def open(self, *args, **kwargs):
+            raise HTTPError(
+                "http://127.0.0.1:8765/messages",
+                503,
+                "Service Unavailable",
+                HTTPMessage(),
+                FailingReader(),
+            )
+
+    monkeypatch.setattr(client, "_OPENER", RaisingOpener())
+
+    exit_code = cli.main(
+        [
+            "send",
+            "--to",
+            "bob",
+            "--message",
+            "maybe delivered",
+            "--message-id",
+            "msg_error",
+            "--service-url",
+            "http://127.0.0.1:8765",
+            "--data-dir",
+            str(data_dir),
+            "--config",
+            str(config_path),
+        ]
+    )
+
+    payload = json.loads(capsys.readouterr().out)
+    assert exit_code == 1
+    assert payload["message_id"] == "msg_error"
+    assert payload["error"]["status"] == 503
+    assert JsonlBusStore(data_dir).history() == []

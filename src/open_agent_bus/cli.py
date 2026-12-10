@@ -26,6 +26,8 @@ def _print_error(exc: client.ServiceError, *, message_id: str | None = None) -> 
             "message": str(exc),
         },
     }
+    if exc.status is not None:
+        payload["error"]["status"] = exc.status
     if message_id is not None:
         # The send may have reached the store; retry with this id so the
         # store's idempotency check prevents a duplicate.
