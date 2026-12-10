@@ -235,12 +235,16 @@ Order of precedence for the service URL:
 
 Rules:
 
+- The service URL must point to loopback (`127.0.0.1`, `localhost`, or `::1`);
+  any other host is rejected before a request is made. v1 does not talk across
+  machines.
 - `init` and `whoami` are local only. They touch identity config, not messages.
 - Message commands try the service first unless `--offline` is passed.
 - If the service is not listening (`connection refused`), the CLI falls back to
   the local store in the same `--data-dir`.
-- Timeouts, connection resets, and HTTP error responses do **not** trigger a
-  fallback. The command fails and can be retried safely, because:
+- Timeouts, connection resets, truncated responses, and HTTP error responses do
+  **not** trigger a fallback. The command fails and can be retried safely,
+  because:
   - `send` uses a client-generated message id and the store treats that id as
     idempotent. To retry the same logical send, pass `--message-id` with the id
     printed by the failed attempt; rerunning with a new id is a new message;

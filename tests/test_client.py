@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import threading
 
+import pytest
+
 from open_agent_bus import client
 from open_agent_bus.service import create_server
 
@@ -24,3 +26,25 @@ def test_environment_proxy_is_not_used_for_loopback(tmp_path, monkeypatch):
         thread.join(timeout=5)
 
     assert result["ok"] is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:8765", "http://localhost:1", "http://[::1]:9"],
+)
+def test_resolve_service_url_accepts_loopback(url):
+    assert client.resolve_service_url(url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com:8765",
+        "http://192.168.0.10:8765",
+        "http://0.0.0.0:8765",
+        "http://127.0.0.1.evil.example:8765",
+    ],
+)
+def test_resolve_service_url_rejects_remote(url):
+    with pytest.raises(ValueError):
+        client.resolve_service_url(url)

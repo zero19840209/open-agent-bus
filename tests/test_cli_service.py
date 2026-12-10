@@ -299,3 +299,77 @@ def test_failed_send_prints_message_id_for_retry(service, tmp_path):
     payload = json.loads(failed.stdout)
     assert payload["message_id"] == "msg_fixed"
     assert payload["error"]["code"] == "conflict"
+
+
+def test_truncated_success_response_keeps_message_id_and_does_not_fall_back(tmp_path):
+    data_dir = tmp_path / "data"
+    config_path = tmp_path / "identity.json"
+    run_cli(data_dir, config_path, "init", "--id", "alice")
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def stub() -> None:
+        try:
+            connection, _address = listener.accept()
+            connection.recv(65536)
+            connection.sendall(
+                b"HTTP/1.1 201 Created\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: 200\r\n"
+                b"\r\n"
+                b'{"ok": true, "created": true,'
+            )
+            connection.close()
+        finally:
+            listener.close()
+
+    thread = threading.Thread(target=stub, daemon=True)
+    thread.start()
+    try:
+        result = run_cli(
+            data_dir,
+            config_path,
+            "send",
+            "--to",
+            "bob",
+            "--message",
+            "maybe delivered",
+            "--message-id",
+            "msg_truncated",
+            "--service-url",
+            f"http://127.0.0.1:{port}",
+            check=False,
+        )
+    finally:
+        thread.join(timeout=5)
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["message_id"] == "msg_truncated"
+    assert "truncated" in payload["error"]["message"]
+    assert "Traceback" not in result.stderr
+    assert JsonlBusStore(data_dir).history() == []
+
+
+def test_offline_rejects_whitespace_only_message(tmp_path):
+    data_dir = tmp_path / "data"
+    config_path = tmp_path / "identity.json"
+    run_cli(data_dir, config_path, "init", "--id", "alice")
+
+    result = run_cli(
+        data_dir,
+        config_path,
+        "send",
+        "--to",
+        "bob",
+        "--message",
+        "   ",
+        "--offline",
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert JsonlBusStore(data_dir).history() == []

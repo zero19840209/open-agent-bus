@@ -33,7 +33,7 @@ def _clean_id(value: str, field_name: str) -> str:
 
 def _clean_message(value: str) -> str:
     text = str(value)
-    if not text:
+    if not text.strip():
         raise ValueError("message is required")
     if len(text) > MAX_MESSAGE_LENGTH:
         raise ValueError("message is too long")
@@ -84,7 +84,11 @@ class JsonlBusStore:
         clean_message_id = _clean_message_id(message_id) if message_id else None
 
         with exclusive_lock(self.lock_path):
-            messages = self._read_all()
+            messages, torn_tail = self._load()
+            if torn_tail:
+                # Repair before appending so the new record cannot be glued to
+                # the partial bytes of a crashed write.
+                self._write_all(messages)
             if clean_message_id:
                 for item in messages:
                     if item.message_id != clean_message_id:
@@ -111,13 +115,13 @@ class JsonlBusStore:
     def pending(self, agent: str, *, peek: bool = False) -> list[Message]:
         clean_agent = _clean_id(agent, "agent")
         with exclusive_lock(self.lock_path):
-            messages = self._read_all()
+            messages, torn_tail = self._load()
             pending = [
                 item
                 for item in messages
                 if item.recipient == clean_agent and not item.acknowledged
             ]
-            if peek or not pending:
+            if peek:
                 return pending
 
             changed = False
@@ -129,7 +133,7 @@ class JsonlBusStore:
                     changed = True
                 else:
                     updated.append(item)
-            if changed:
+            if changed or torn_tail:
                 self._write_all(updated)
             return [
                 item
@@ -156,7 +160,7 @@ class JsonlBusStore:
         clean_agent = _clean_id(agent, "agent")
         clean_message_id = _clean_message_id(message_id)
         with exclusive_lock(self.lock_path):
-            messages = self._read_all()
+            messages, torn_tail = self._load()
             changed = False
             updated: list[Message] = []
 
@@ -171,7 +175,7 @@ class JsonlBusStore:
                 else:
                     updated.append(item)
 
-            if changed:
+            if changed or torn_tail:
                 self._write_all(updated)
             return changed
 
@@ -189,35 +193,50 @@ class JsonlBusStore:
             fh.flush()
             os.fsync(fh.fileno())
 
-    def _read_all(self) -> list[Message]:
+    def _load(self) -> tuple[list[Message], bool]:
+        """Return the messages and whether the file ends with an unterminated record.
+
+        Records are split at the byte level on b"\n", so a tail cut inside a
+        multi-byte UTF-8 character never raises: the complete records decode
+        strictly, and only the final unterminated segment is attempted
+        separately. That tail is a partially written record from a crashed
+        append. A tail that still parses is included (the bytes were fully
+        written); an unparseable tail is ignored. Reads never modify the file -
+        persisting callers repair the torn tail under the lock.
+        """
         if not self.history_path.exists():
-            return []
+            return [], False
 
-        # Split on "\n" only: str.splitlines() also breaks on U+2028, U+2029 and
-        # U+0085, which are valid unescaped characters inside a JSON string and
-        # would turn one record into uninspectable fragments.
-        lines = self.history_path.read_text(encoding="utf-8").split("\n")
-        if lines and lines[-1] == "":
-            lines.pop()
+        parts = self.history_path.read_bytes().split(b"\n")
+        tail: bytes | None = None
+        if parts and parts[-1] == b"":
+            parts.pop()  # the trailing newline terminated the last record
+        else:
+            tail = parts.pop()
 
-        messages: list[Message] = []
-        dropped_torn_tail = False
-        for index, line in enumerate(lines):
-            if not line.strip():
-                continue
+        messages = [self._parse_record(part) for part in parts if part.strip()]
+        if tail is not None and tail.strip():
             try:
-                messages.append(Message.from_dict(json.loads(line)))
-            except (json.JSONDecodeError, KeyError, TypeError):
-                if index == len(lines) - 1:
-                    # A crash mid-append leaves a torn final line. Drop it
-                    # instead of failing every later read, and rewrite the file
-                    # so the next append cannot run into the torn bytes.
-                    dropped_torn_tail = True
-                    continue
-                raise
-        if dropped_torn_tail:
-            self._write_all(messages)
-        return messages
+                messages.append(self._parse_record(tail))
+            except ValueError:
+                pass  # torn final record; drop it from this read
+        return messages, tail is not None
+
+    @staticmethod
+    def _parse_record(raw: bytes) -> Message:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("history contains an unreadable record") from exc
+        if not isinstance(data, dict):
+            raise ValueError("history contains an unreadable record")
+        try:
+            return Message.from_dict(data)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("history contains an unreadable record") from exc
+
+    def _read_all(self) -> list[Message]:
+        return self._load()[0]
 
     def _write_all(self, messages: list[Message]) -> None:
         text = "".join(

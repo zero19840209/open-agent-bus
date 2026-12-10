@@ -3,15 +3,17 @@ from __future__ import annotations
 import errno
 import json
 import os
+from http.client import IncompleteRead
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlsplit, urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 
 DEFAULT_SERVICE_URL = "http://127.0.0.1:8765"
 SERVICE_URL_ENV = "OPEN_AGENT_BUS_SERVICE_URL"
 DEFAULT_TIMEOUT = 3.0
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 # The service is loopback-only, so never let http_proxy/https_proxy route it.
 # An environment proxy would otherwise receive the message payload.
@@ -35,6 +37,9 @@ def resolve_service_url(explicit: str | None = None) -> str:
         raise ValueError("service URL is empty")
     if not value.startswith(("http://", "https://")):
         raise ValueError("service URL must start with http:// or https://")
+    host = urlsplit(value).hostname
+    if host is None or host not in LOOPBACK_HOSTS:
+        raise ValueError("service URL must point to loopback (127.0.0.1, localhost, or ::1)")
     return value.rstrip("/")
 
 
@@ -72,7 +77,10 @@ def request_json(
         with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read()
     except HTTPError as exc:
-        raw = exc.read()
+        try:
+            raw = exc.read()
+        except IncompleteRead:
+            raw = b""
         code = None
         message = f"service returned HTTP {exc.code}"
         try:
@@ -85,6 +93,10 @@ def request_json(
                 code = str(error.get("code") or "") or None
                 message = str(error.get("message") or message)
         raise ServiceError(message, status=exc.code, code=code) from exc
+    except IncompleteRead as exc:
+        # The status line arrived but the body was cut off. The request may
+        # have been applied, so this must not trigger the local fallback.
+        raise ServiceError("service response was truncated") from exc
     except URLError as exc:
         if _connection_refused(exc.reason):
             raise ServiceUnavailable(f"service is not running at {base_url}") from exc

@@ -1,3 +1,5 @@
+import pytest
+
 from open_agent_bus.store import JsonlBusStore
 
 
@@ -90,3 +92,43 @@ def test_unicode_line_separators_do_not_split_records(tmp_path):
     history = store.history()
     assert len(history) == 1
     assert history[0].message == text
+
+
+def test_reads_preserve_torn_tail_bytes(tmp_path):
+    store = JsonlBusStore(tmp_path)
+    store.send(sender="alice", recipient="bob", message="complete")
+    torn = b'{"message_id": "msg_torn", "sender": "\xe4\xb8'
+    store.history_path.write_bytes(store.history_path.read_bytes() + torn)
+    snapshot = store.history_path.read_bytes()
+
+    peeked = store.pending("bob", peek=True)
+    assert [item.message for item in peeked] == ["complete"]
+    assert store.history_path.read_bytes() == snapshot
+
+    assert [item.message for item in store.history()] == ["complete"]
+    assert store.counts() == {"messages": 1, "pending": 1}
+    assert store.history_path.read_bytes() == snapshot
+
+
+def test_send_repairs_torn_utf8_tail_and_keeps_both_messages(tmp_path):
+    store = JsonlBusStore(tmp_path)
+    store.send(sender="alice", recipient="bob", message="\u7b2c\u4e00\u5247")
+    torn = '{"message_id": "msg_torn", "sender": "\u4e2d'.encode("utf-8")[:-1]
+    store.history_path.write_bytes(store.history_path.read_bytes() + torn)
+
+    store.send(sender="alice", recipient="bob", message="\u7b2c\u4e8c\u5247")
+
+    assert [item.message for item in store.history()] == [
+        "\u7b2c\u4e00\u5247",
+        "\u7b2c\u4e8c\u5247",
+    ]
+    assert store.history_path.read_bytes().endswith(b"\n")
+
+
+def test_whitespace_only_message_is_rejected(tmp_path):
+    store = JsonlBusStore(tmp_path)
+
+    with pytest.raises(ValueError):
+        store.send(sender="alice", recipient="bob", message="   ")
+
+    assert store.history() == []

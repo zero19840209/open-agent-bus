@@ -420,3 +420,45 @@ def test_head_returns_json_method_not_allowed(service):
     assert response.status == 405
     assert content_type and content_type.startswith("application/json")
     assert body == b""
+
+
+def test_whitespace_only_message_is_rejected_like_offline(service):
+    base_url, _data_dir = service
+
+    status, payload = call(
+        base_url,
+        "POST",
+        "/messages",
+        payload={"sender": "alice", "recipient": "bob", "message": "   "},
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "bad_request"
+
+    status, payload = call(
+        base_url,
+        "POST",
+        "/messages",
+        payload={"sender": "alice", "recipient": "bob", "message": " hi "},
+    )
+    assert status == 201
+    assert payload["message"]["message"] == " hi "
+
+
+def test_peek_preserves_torn_tail_bytes(service):
+    base_url, data_dir = service
+    call(
+        base_url,
+        "POST",
+        "/messages",
+        payload={"sender": "alice", "recipient": "bob", "message": "complete"},
+    )
+    history_path = data_dir / "history.jsonl"
+    history_path.write_bytes(
+        history_path.read_bytes() + b'{"message_id": "msg_torn", "sender": "\xe4\xb8'
+    )
+    snapshot = history_path.read_bytes()
+
+    status, payload = call(base_url, "GET", "/messages/pending?agent=bob&peek=1")
+    assert status == 200
+    assert [item["message"] for item in payload["messages"]] == ["complete"]
+    assert history_path.read_bytes() == snapshot
